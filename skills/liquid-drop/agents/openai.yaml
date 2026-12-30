@@ -1,0 +1,4 @@
+interface:
+  display_name: "Liquid Drop · 液态水滴"
+  short_description: "生成水滴动效网页或 MP4，支持现有网站、React 和 Vue 接入"
+  default_prompt: "用 $liquid-drop 生成 12 秒竖屏水滴 MP4，三种配色渐变，保留底部署名。"

@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Liquid Drop</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#081535; color:white; font:500 14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif; user-select:none; overflow:hidden }
+canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:grab }
+canvas:active { cursor:grabbing }
+button { background:none; border:0; padding:0; cursor:pointer; color:inherit; font:inherit; -webkit-tap-highlight-color:transparent; min-width:44px; min-height:44px }
+button:focus-visible { outline:2px solid white; outline-offset:4px }
+svg { display:block }
+header,footer { position:absolute; display:flex; align-items:center; pointer-events:none; left:0; right:0; text-shadow:0 1px 10px #00153650 }
+button, .colors { pointer-events:auto }
+header { top:max(env(safe-area-inset-top),clamp(18px,4vh,54px)); padding:0 clamp(20px,4.5vw,72px); justify-content:space-between }
+.signature { display:flex; gap:10px; align-items:center; font:600 16px ui-monospace,"SF Mono",Menlo,monospace; letter-spacing:-.045em; filter:drop-shadow(0 2px 8px #00193733) }
+.glass { border:1px solid #ffffff52; background:linear-gradient(140deg,#ffffff27,#ffffff0b),#05143821; box-shadow:inset 0 1px 0 #ffffff26,0 5px 20px #00143919; border-radius:40px; -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px) }
+#play { display:grid; place-items:center }
+#play:hover { background-color:#ffffff22 }
+footer { bottom:max(calc(env(safe-area-inset-bottom) + 12px),4.5vh); flex-direction:column; gap:16px }
+#tip { display:flex; gap:9px; align-items:center; letter-spacing:.12em; font-size:13px; font-weight:500; transition:opacity .35s; text-shadow:0 1px 6px #001537c9 }
+.dragging #tip { opacity:0 }
+.colors { padding:2px 6px; display:flex; gap:2px; align-items:center }
+.colors button { display:grid; place-items:center; border-radius:50% }
+.colors button:before { content:""; width:24px; height:24px; border-radius:50%; background:linear-gradient(140deg,var(--a) 12%,var(--b) 55%,var(--c)); box-shadow:inset 0 1px 2px #fffd,0 2px 6px #0002 }
+.colors button[aria-pressed=true]:before { outline:2px solid white; outline-offset:3px }
+.record footer,.record #play,.clean header,.picture .colors { display:none }
+.record header { top:auto; bottom:10%; justify-content:center }
+.record canvas { cursor:none }
+@media(max-height:480px) { #tip { display:none } header { top:10px } footer { bottom:10px } }
+</style>
+</head>
+<body>
+<canvas aria-label="液态水滴，按住滑动或按方向键移动，空格切换自动演示"></canvas>
+<header>
+  <div class="signature">
+    <svg width="25" height="30" viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">
+      <path d="M13 2C10 6 2.8 12.4 2.8 18a10.2 10.2 0 0 0 20.4 0C23.2 12.4 16 6 13 2Z"/>
+      <path d="M8.1 15c-2.2 3.7-.8 7.4 3.1 8.6"/>
+    </svg>
+    $liquid-drop
+  </div>
+  <button id="play" class="glass" aria-label="暂停自动演示" title="暂停自动演示">
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M5 4h3.4v12H5zm6.6 0H15v12h-3.4z"/></svg>
+  </button>
+</header>
+<footer>
+  <div id="tip">
+    <svg width="21" height="18" viewBox="0 0 21 18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.45" aria-hidden="true">
+      <path d="m4.5 6-3 3 3 3M1.5 9h5m10-3 3 3-3 3m3-3h-5"/><circle cx="10.5" cy="9" r="3.2"/>
+    </svg>
+    按住拖动水滴
+  </div>
+  <div class="colors glass" role="group" aria-label="切换背景">
+    <button aria-label="深海蓝" data-theme="ocean" style="--a:#abfff9;--b:#398aff;--c:#162591"></button>
+    <button aria-label="落日橙" data-theme="sunset" style="--a:#fff3af;--b:#ff7867;--c:#a11157"></button>
+    <button aria-label="极光绿" data-theme="aurora" style="--a:#daff91;--b:#21e0b1;--c:#025974"></button>
+  </div>
+</footer>
+<script>
+'use strict';
+const settings = {"title":"Liquid Drop","theme":"ocean","image":"","mode":"interactive"};
+const stage = document.querySelector('canvas');
+const play = document.getElementById('play');
+const colors = document.querySelectorAll('[data-theme]');
+const record = settings.mode !== 'interactive' || ['#film','#clean'].includes(location.hash);
+document.body.classList.toggle('record', record);
+document.body.classList.toggle('clean', settings.mode === 'clean' || location.hash === '#clean');
+document.title = settings.title || 'Liquid Drop';
+stage.setAttribute('aria-label', document.title + ' · ' + stage.getAttribute('aria-label'));
+const source = document.createElement('canvas');
+const ctx = source.getContext('2d', {alpha:false});
+const picture = new Image();
+let width, height, radius, scale;
+const palettes = {
+  ocean:  ['040d2d','091d63','143bbc','136efd','37c5fa','a9f8fa','f5ffff'],
+  sunset: ['270c36','641348','bc2246','f75140','ff964c','ffe8a7','fffde6'],
+  aurora: ['051931','023644','006466','009a87','34e3ad','caef81','ffffdf']
+};
+const clamp = (x, lo, hi) => Math.max(lo,Math.min(x,hi));
+
+// Draw once per size or theme. Each folded band has its own light profile.
+function wallpaper(w,h) {
+  const pal = palettes[settings.theme].map(hex => hex.match(/../g).map(c => parseInt(c,16)));
+  const ramp = new Uint8ClampedArray(601*3);
+  for (let i=0;i<=600;i++) {
+    const k=Math.min(5,Math.floor(i/100)), f=i/100-k;
+    for(let j=0;j<3;j++) ramp[3*i+j]=pal[k][j]*(1-f)+pal[k+1][j]*f;
+  }
+  const pixels=ctx.createImageData(w,h), buf=pixels.data;
+  let seed=875;
+  for(let i=0;i<w;i++) {
+    const x=i/w, z=x-.5;
+    const top=.28-.35*x+.095*Math.cos(4*x+.8);
+    const spine=.85-.55*x-.15*Math.sin(4.2*x-3.8);
+    const wave=.97-.41*x+.115*Math.sin(5.5*x-1.9);
+    const widths=.28+.26*x;
+    for(let j=0;j<h;j++) {
+      const y=j/h, a=y-top, b=y-spine, c=y-wave;
+      let t=1.05+.36*Math.cos(6*x+3*y)+.76*y;
+      t+= (2.3-1.7*x)*Math.exp(-Math.abs(a)*7);
+      if(a<0) t+=1.15*Math.exp(9*a);
+      t+=.5*Math.exp(-Math.abs(a+.012)*340);
+      if(b<0) {
+        t+=(.9+2.3*x)*Math.exp(b*10)+.65*Math.exp(b*110);
+        t+=.22*Math.exp(b*12)*Math.sin(360*b+5*Math.sin(4*x));
+      } else {
+        const u=b/widths;
+        t+=2.65*Math.exp(-u*2)-1.15*Math.exp(-u*18)+.23*Math.sin(u*9);
+        t+=.45*Math.exp(-Math.abs(u-.22)*26);
+      }
+      if(c>0) t=.27+1.75*x+1.06*Math.exp(-c*26)+.44*Math.sin(12*c+3*x);
+      else t+=1.16*Math.exp(c*28)+.45*Math.exp(c*180);
+      t-=1.1*Math.pow(y,5)+.65*z*z;
+      seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+      const noise=(seed/4294967296-.5)*7;
+      const offset=3*clamp(Math.round(t*100),0,600), p=(j*w+i)*4;
+      buf[p]=ramp[offset]+noise; buf[p+1]=ramp[offset+1]+noise;
+      buf[p+2]=ramp[offset+2]+noise; buf[p+3]=255;
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+}
+
+function paint() {
+  const w=source.width, h=source.height;
+  if(picture.naturalWidth) {
+    const s=Math.max(w/picture.naturalWidth,h/picture.naturalHeight);
+    const pw=picture.naturalWidth*s, ph=picture.naturalHeight*s;
+    ctx.fillStyle='#112349'; ctx.fillRect(0,0,w,h);
+    ctx.drawImage(picture,(w-pw)/2,(h-ph)/2,pw,ph);
+    ctx.fillStyle='rgba(0,10,28,.23)'; ctx.fillRect(0,0,w,h);
+  } else wallpaper(w,h);
+
+  // Keep type inside the sampled texture so the lens bends each glyph.
+  if(settings.title) {
+    const lines=settings.title.split('\n');
+    if (w<h*.94 && lines.length===1 && lines[0].includes(' ')) {
+      const words=lines[0].split(' '), split=Math.ceil(words.length/2);
+      lines.splice(0,1,words.slice(0,split).join(' '),words.slice(split).join(' '));
+    }
+    const font=size=>'700 '+size+'px "Helvetica Neue",Helvetica,Arial,sans-serif';
+    const cjk=/[\u3000-\u9fff\uac00-\ud7af]/.test(settings.title);
+    const tracking=cjk?0:-.043;
+    ctx.font=font(100); ctx.letterSpacing=tracking*100+'px';
+    const longest=Math.max(1,...lines.map(s=>ctx.measureText(s).width));
+    const size=Math.min(.84*w*100/longest,(cjk ? .49 : .52)*h/lines.length);
+    ctx.font=font(size); ctx.letterSpacing=size*tracking+'px';
+    ctx.textAlign='center'; ctx.textBaseline='alphabetic'; ctx.fillStyle='#fff';
+    const leading=(cjk?1.07:.91)*size;
+    const metrics=ctx.measureText(cjk?'字':'H');
+    const baseline=(h-(lines.length-1)*leading+metrics.actualBoundingBoxAscent-metrics.actualBoundingBoxDescent)/2;
+    lines.forEach((line,i)=>ctx.fillText(line,(w+size*tracking)/2,baseline+i*leading));
+  }
+  for(const swatch of colors) swatch.setAttribute('aria-pressed',String(swatch.dataset.theme===settings.theme));
+  renderer.upload();
+}
+
+function lensGL(gl) {
+  const program=gl.createProgram();
+  function compile(type,code) {
+    const shader=gl.createShader(type);
+    gl.shaderSource(shader,code);
+    gl.compileShader(shader);
+    if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+  }
+  compile(gl.VERTEX_SHADER,`
+    attribute vec2 pos;
+    varying vec2 uv;
+    void main() {
+      uv=vec2(.5+.5*pos.x,.5-.5*pos.y);
+      gl_Position=vec4(pos,0.,1.);
+    }`);
+  compile(gl.FRAGMENT_SHADER,`
+    precision highp float;
+    varying vec2 uv;
+    uniform sampler2D poster;
+    uniform vec2 size,center,axis;
+    uniform float stretch,aa;
+    uniform vec3 beads[10];
+    float sq(float x){return x*x;}
+    float bell(float x){return exp(-x*x);}
+    // Signed distance, surface gradient and local radius, in main-drop units.
+    vec4 surface(vec2 p){
+      vec2 q=p-center;
+      vec2 side=vec2(-axis.y,axis.x);
+      vec2 local=vec2(dot(axis,q),dot(side,q));
+      vec2 scale=vec2(1./stretch,stretch*(1.-.44*(stretch-1.)*clamp(local.x,-1.,1.)));
+      vec2 k=local*scale;
+      float d=length(k);
+      vec2 grad=k*scale/max(d,.0001);
+      vec4 field=vec4(d-1.,grad.x*axis+grad.y*side,1.);
+      for(int i=0;i<10;i++) {
+        vec3 b=beads[i];
+        vec2 v=p-b.xy;
+        float len=length(v), dist=len-b.z;
+        float join=min(.31,b.z*1.75);
+        float f=clamp(.5+.5*(field.x-dist)/join,0.,1.);
+        field=mix(field,vec4(dist,v/max(.0001,len),b.z),f);
+        field.x-=join*f*(1.-f);
+      }
+      return field;
+    }
+    void main(){
+      vec2 p=uv*size;
+      vec3 base=texture2D(poster,uv).rgb;
+      vec4 s=surface(p);
+      float radius=s.w;
+      float d=s.x/radius;
+      if(d>.48) { gl_FragColor=vec4(base,1.); return; }
+      vec2 n=s.yz/max(.001,length(s.yz));
+      vec2 light=normalize(vec2(-.54,-.84));
+      float sun=dot(n,light);
+      float foot=max(0.,-sun);
+      float shadow=bell((d-.022-.07*foot)/(.084+.143*foot));
+      vec3 outside=base*(1.-(.18+.32*foot)*shadow);
+      outside+=vec3(.58,.85,1.)*.28*bell((d-.135)/.062)*pow(foot,9.);
+      if(s.x>aa) { gl_FragColor=vec4(outside,1.); return; }
+
+      // A convex center magnifies type. Refraction steepens at the contact line.
+      float r=clamp(1.+d,0.,1.);
+      float edge=pow(r,6.);
+      float bend=r*(.31+.38*edge+.32*pow(r,18.));
+      vec2 ray=s.yz/max(1.,length(s.yz));
+      vec2 sampleUV=uv-ray*radius*bend/size;
+      vec2 fringe=ray*radius*(.001+.010*edge)/size;
+      vec3 glass=vec3(texture2D(poster,sampleUV+fringe).r,
+                      texture2D(poster,sampleUV).g,
+                      texture2D(poster,sampleUV-fringe).b);
+      glass=glass*(1.04-.19*edge)+vec3(.015,.029,.043);
+      glass*=1.-(.55+.18*sun)*bell((r-.947)/.038);
+      glass=mix(glass,vec3(.81,.93,1.),.17*edge);
+      // Reflected softbox and a narrow caustic on the far side of the drop.
+      float arc=bell((r-.857-.047*sun)/.035);
+      float glow=.51*arc*pow(max(0.,sun),6.);
+      glow+=.34*bell((r-.76)/.155)*pow(foot,5.);
+      glow+=.86*bell((r-.865)/.03)*pow(foot,10.);
+      glow+=.68*bell((r-.982)/.019)*(.42+.58*abs(sun));
+      vec2 pos=n*r;
+      vec2 shine=vec2(dot(pos,vec2(.84,-.54)),dot(pos,light));
+      float spark=sq(shine.x/.235)+sq((shine.y-.747+.8*sq(shine.x))/.052);
+      glow+=.9*exp(-spark)+.21*exp(-spark*.19);
+      glow+=.89*bell(length((shine-vec2(-.31,.69))*vec2(18.,25.)));
+      glow+=.72*bell(length((shine-vec2(.32,.84))*vec2(11.,30.)));
+      glow+=.38*bell((r-.88)/.041)*pow(max(0.,dot(n,vec2(.91,-.414))),18.);
+      glass=mix(glass,vec3(.97,1.,1.),min(1.,glow));
+      gl_FragColor=vec4(mix(glass,outside,smoothstep(-aa,aa,s.x)),1.);
+    }`);
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const pos=gl.getAttribLocation(program,'pos');
+  gl.enableVertexAttribArray(pos);
+  gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  for(const mode of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,mode,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  const u={};
+  for(const name of ['size','center','stretch','axis','beads','aa']) u[name]=gl.getUniformLocation(program,name);
+  const points=new Float32Array(30);
+  return {
+    upload() {
+      gl.viewport(0,0,stage.width,stage.height);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+      gl.uniform2f(u.size,width/radius,height/radius);
+      gl.uniform1f(u.aa,1/(radius*scale));
+    },
+    draw(x,y,angle,stretch,drops) {
+      gl.uniform2f(u.center,x/radius,y/radius);
+      gl.uniform2f(u.axis,Math.cos(angle),Math.sin(angle));
+      gl.uniform1f(u.stretch,stretch);
+      for(let i=0;i<10;i++) {
+        points[3*i]=drops[i][0]/radius;
+        points[3*i+1]=drops[i][1]/radius;
+        points[3*i+2]=drops[i][2];
+      }
+      gl.uniform3fv(u.beads,points);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+  };
+}
+
+// A clipped magnifying lens keeps the interaction usable when WebGL is unavailable.
+function lens2D() {
+  const c=stage.getContext('2d');
+  function lens(x,y,r,angle,k) {
+    c.save();
+    c.translate(x,y); c.rotate(angle); c.scale(k,1/k);
+    c.beginPath(); c.arc(0,0,r,0,2*Math.PI);
+    c.shadowColor='#001023aa'; c.shadowBlur=r*.14; c.shadowOffsetY=r*.08; c.fill();
+    c.shadowColor='transparent';
+    c.clip();
+    c.setTransform(scale,0,0,scale,0,0);
+    c.drawImage(source,x*(1-1.5),y*(1-1.5),width*1.5,height*1.5);
+    c.translate(x,y); c.rotate(angle); c.scale(k,1/k);
+    const g=c.createRadialGradient(0,0,r*.65,0,0,r);
+    for(const [i,col] of [[0,'#dfffff0d'],[.55,'#ffffff44'],[.84,'#03182a99'],[1,'#ffffffef']]) g.addColorStop(i,col);
+    c.fillStyle=g; c.fill();
+    c.rotate(-angle); c.beginPath(); c.arc(0,0,.8*r,3.78,4.35);
+    c.strokeStyle='#ffffffcd'; c.lineWidth=.054*r; c.lineCap='round'; c.stroke();
+    c.restore();
+  }
+  return {
+    upload(){ c.setTransform(scale,0,0,scale,0,0) },
+    draw(x,y,angle,stretch,drops) {
+      c.drawImage(source,0,0,width,height);
+      for(const [a,b,r] of drops) if(Math.hypot(x-a,y-b)>radius) lens(a,b,r*radius,0,1);
+      lens(x,y,radius,angle,stretch);
+    }
+  };
+}
+const gl=stage.getContext('webgl',{alpha:false,antialias:false,depth:false});
+let renderer=gl ? lensGL(gl) : lens2D();
+stage.addEventListener('webglcontextlost',e=>e.preventDefault());
+stage.addEventListener('webglcontextrestored',()=>{ renderer=lensGL(gl); paint(); requestDraw() });
+
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let running=!reduced.matches, pointer=null, time=0, last=0, raf=0;
+let resumeTimer, resumeOnRelease=false;
+let x,y,goalX,goalY,trailX,trailY;
+let vx=0,vy=0,stretch=1,stretchSpeed=0,angle=0;
+const satellites=[
+  [.135,.235,.138],[.205,.195,.046],[.085,.71,.081],[.29,.66,.18],
+  [.82,.285,.105],[.89,.324,.042],[.912,.724,.135],[.64,.784,.065],
+  [.395,.302,.068]
+];
+function path(t) {
+  const a=2*Math.PI*t/12+.51;
+  return [width*.5+(width*.47-radius)*Math.cos(a+.22*Math.sin(2*a-.6)),
+          height*(.481+.165*Math.sin(2*a-1.83)+.08*Math.sin(3*a-2.6))];
+}
+function resize(){
+  width=stage.clientWidth; height=stage.clientHeight;
+  if(!width || !height) return;
+  radius=Math.min(width*.219,height*.185);
+  scale=Math.min(devicePixelRatio||1,2.75,Math.sqrt(3400000/(width*height)),4096/Math.max(width,height));
+  stage.width=source.width=Math.round(width*scale);
+  stage.height=source.height=Math.round(height*scale);
+  [x,y]=path(time); goalX=trailX=x; goalY=trailY=y;
+  vx=vy=stretchSpeed=0; stretch=1;
+  paint();
+  requestDraw();
+}
+function step(dt){
+  if(running) {
+    time=(time+dt)%12;
+    [goalX,goalY]=path(time);
+  }
+  // A lightly damped mass follows the finger. The smaller bead lags behind.
+  const stiffness=pointer===null ? 255 : 570;
+  const damping=pointer===null ? 24 : 37;
+  vx+=((goalX-x)*stiffness-damping*vx)*dt;
+  vy+=((goalY-y)*stiffness-damping*vy)*dt;
+  x+=vx*dt; y+=vy*dt;
+  const speed=Math.hypot(vx,vy)/radius;
+  if(speed>.09) angle=Math.atan2(vy,vx);
+  const target=1+Math.min(.38,speed*.085)+(pointer===null?0:.024);
+  stretchSpeed+=((target-stretch)*220-14*stretchSpeed)*dt;
+  stretch=clamp(stretch+stretchSpeed*dt,.84,1.42);
+  trailX+=(x-trailX)*dt*.96; trailY+=(y-trailY)*dt*.96;
+}
+function frame(now) {
+  raf=0;
+  let dt=last?clamp((now-last)/1000,0,.066):0;
+  last=now;
+  while(dt>0) {
+    const h=Math.min(dt,1/120);
+    step(h); dt-=h;
+  }
+  const beads=satellites.map(([a,b,r])=>[width*a,height*b,r]);
+  beads.push([trailX,trailY,.145]);
+  renderer.draw(x,y,angle,stretch,beads);
+  if(running || Math.hypot(x-goalX,y-goalY,vx,vy,trailX-x,trailY-y)>.08 ||
+      Math.abs(stretchSpeed)>.002) requestDraw();
+  else last=0;
+}
+function requestDraw() {
+  if(!raf && !document.hidden) raf=requestAnimationFrame(frame);
+}
+function setRunning(value) {
+  clearTimeout(resumeTimer);
+  running=value;
+  play.title=running?'暂停自动演示':'播放自动演示';
+  play.setAttribute('aria-label',play.title);
+  play.querySelector('path').setAttribute('d',running?'M5 4h3.4v12H5zm6.6 0H15v12h-3.4z':'M5 3L17 10 5 17Z');
+  if(!running) { goalX=x; goalY=y; vx=vy=0 }
+  requestDraw();
+}
+function move(px,py){
+  goalX=clamp(px,0,width);
+  goalY=clamp(py,0,height);
+  requestDraw();
+}
+stage.addEventListener('pointerdown',e=>{
+  if(pointer!==null || e.button!==0) return;
+  pointer=e.pointerId;
+  stage.setPointerCapture(pointer);
+  resumeOnRelease=record && (running || resumeOnRelease);
+  setRunning(false);
+  document.body.classList.add('dragging');
+  move(e.clientX,e.clientY);
+});
+stage.addEventListener('pointermove',e=>{
+  if(pointer===e.pointerId) move(e.clientX,e.clientY);
+});
+function release(e){
+  if(pointer!==e.pointerId) return;
+  pointer=null;
+  document.body.classList.remove('dragging');
+  stretchSpeed-=Math.min(3.5,.85+Math.hypot(vx,vy)/radius*.45);
+  if(resumeOnRelease) resumeTimer=setTimeout(()=>{
+    resumeOnRelease=false;
+    if(!reduced.matches) setRunning(true);
+  },1200);
+  requestDraw();
+}
+for(const type of ['pointerup','pointercancel','lostpointercapture']) stage.addEventListener(type,release);
+play.onclick=()=>setRunning(!running);
+for(const button of colors) button.onclick=()=>{
+  if(settings.theme===button.dataset.theme) return;
+  settings.theme=button.dataset.theme;
+  paint(); requestDraw();
+};
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space' && e.target.tagName!=='BUTTON') {
+    e.preventDefault(); setRunning(!running);
+  } else if(e.key.startsWith('Arrow')) {
+    e.preventDefault();
+    const dx=(e.key==='ArrowRight')-(e.key==='ArrowLeft');
+    const dy=(e.key==='ArrowDown')-(e.key==='ArrowUp');
+    if(running) setRunning(false);
+    move(goalX+dx*radius*.32,goalY+dy*radius*.32);
+  }
+});
+document.addEventListener('visibilitychange',()=>{ last=0; requestDraw() });
+window.addEventListener('resize',resize);
+reduced.addEventListener('change',e=>setRunning(!e.matches));
+if(settings.image) {
+  picture.onload=()=>{ document.body.classList.add('picture'); paint(); requestDraw() };
+  picture.onerror=()=>console.warn('无法解码背景图，保留内置配色。');
+  picture.src=settings.image;
+}
+resize();
+setRunning(running);
+</script>
+</body>
+</html>
